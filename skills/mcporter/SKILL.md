@@ -7,7 +7,7 @@ metadata:
     "openclaw":
       {
         "emoji": "📦",
-        "requires": { "bins": ["mcporter"] },
+        "requires": {},
         "install":
           [
             {
