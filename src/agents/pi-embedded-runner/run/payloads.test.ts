@@ -1,7 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { buildPayloads, expectSingleToolErrorPayload } from "./payloads.test-helpers.js";
+import {
+  buildPayloads,
+  expectSinglePayloadText,
+  expectSingleToolErrorPayload,
+} from "./payloads.test-helpers.js";
 
 describe("buildEmbeddedRunPayloads tool-error warnings", () => {
+  it("drops exact NO_REPLY tokens by default", () => {
+    const payloads = buildPayloads({
+      assistantTexts: ["NO_REPLY"],
+    });
+
+    expect(payloads).toHaveLength(0);
+  });
+
+  it("keeps exact NO_REPLY tokens when a caller preserves silent replies", () => {
+    const payloads = buildPayloads({
+      assistantTexts: ["NO_REPLY"],
+      preserveSilentReplyText: true,
+    });
+
+    expectSinglePayloadText(payloads, "NO_REPLY");
+  });
+
   it("suppresses exec tool errors when verbose mode is off", () => {
     const payloads = buildPayloads({
       lastToolError: { toolName: "exec", error: "command failed" },

@@ -33,4 +33,29 @@ describe("discordPlugin outbound", () => {
     );
     expect(result).toMatchObject({ channel: "discord", messageId: "m1" });
   });
+
+  it("compacts structured alert section spacing before sending", async () => {
+    const sendMessageDiscord = vi.fn(async () => ({ messageId: "m2" }));
+    setDiscordRuntime({
+      channel: {
+        discord: {
+          sendMessageDiscord,
+        },
+      },
+    } as unknown as PluginRuntime);
+
+    await discordPlugin.outbound!.sendText!({
+      cfg: {} as OpenClawConfig,
+      to: "channel:123",
+      text: "🛰️ Nguồn: CafeF\n\n🏷️ Nhóm: 🏛️ Chính sách\n\n🚨 Tin chính\nKiểm tra doanh nghiệp xăng dầu.",
+    });
+
+    expect(sendMessageDiscord).toHaveBeenCalledWith(
+      "channel:123",
+      "🛰️ Nguồn: CafeF\n🏷️ Nhóm: 🏛️ Chính sách\n🚨 Tin chính\nKiểm tra doanh nghiệp xăng dầu.",
+      expect.objectContaining({
+        verbose: false,
+      }),
+    );
+  });
 });

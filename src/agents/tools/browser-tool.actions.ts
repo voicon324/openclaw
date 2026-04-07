@@ -6,7 +6,7 @@ import { loadConfig } from "../../config/config.js";
 import { wrapExternalContent } from "../../security/external-content.js";
 import { imageResultFromFile, jsonResult } from "./common.js";
 
-type BrowserProxyRequest = (opts: {
+export type BrowserProxyRequest = (opts: {
   method: string;
   path: string;
   query?: Record<string, string | number | boolean | undefined>;
@@ -72,6 +72,20 @@ function stripTargetIdFromActRequest(
   const retryRequest = { ...request };
   delete retryRequest.targetId;
   return retryRequest as Parameters<typeof browserAct>[1];
+}
+
+function buildSnapshotMetadataPrefix(snapshot: {
+  title?: unknown;
+  metaDescription?: unknown;
+}): string {
+  const title = typeof snapshot.title === "string" ? snapshot.title.trim() : "";
+  const metaDescription =
+    typeof snapshot.metaDescription === "string" ? snapshot.metaDescription.trim() : "";
+  const lines = [
+    ...(title ? [`Page title: ${title}`] : []),
+    ...(metaDescription ? [`Meta description: ${metaDescription}`] : []),
+  ];
+  return lines.length ? `${lines.join("\n")}\n\n` : "";
 }
 
 export async function executeTabsAction(params: {
@@ -169,7 +183,7 @@ export async function executeSnapshotAction(params: {
         profile,
       });
   if (snapshot.format === "ai") {
-    const extractedText = snapshot.snapshot ?? "";
+    const extractedText = `${buildSnapshotMetadataPrefix(snapshot)}${snapshot.snapshot ?? ""}`;
     const wrappedSnapshot = wrapExternalContent(extractedText, {
       source: "browser",
       includeWarning: true,
@@ -187,6 +201,8 @@ export async function executeSnapshotAction(params: {
       labelsSkipped: snapshot.labelsSkipped,
       imagePath: snapshot.imagePath,
       imageType: snapshot.imageType,
+      title: snapshot.title,
+      metaDescription: snapshot.metaDescription,
       externalContent: {
         untrusted: true,
         source: "browser",
@@ -221,6 +237,8 @@ export async function executeSnapshotAction(params: {
         targetId: snapshot.targetId,
         url: snapshot.url,
         nodeCount: snapshot.nodes.length,
+        title: snapshot.title,
+        metaDescription: snapshot.metaDescription,
         externalContent: {
           untrusted: true,
           source: "browser",

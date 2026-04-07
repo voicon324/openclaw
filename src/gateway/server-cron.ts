@@ -37,6 +37,7 @@ export type GatewayCronState = {
 };
 
 const CRON_WEBHOOK_TIMEOUT_MS = 10_000;
+const CRON_DISCORD_WEBHOOK_MAX_CONTENT_LENGTH = 2_000;
 
 function trimToOptionalString(value: unknown): string | undefined {
   if (typeof value !== "string") {
@@ -89,6 +90,41 @@ function buildCronWebhookHeaders(webhookToken?: string): Record<string, string> 
     headers.Authorization = `Bearer ${webhookToken}`;
   }
   return headers;
+}
+
+function truncateDiscordWebhookContent(value: string): string {
+  const text = value.trim();
+  if (text.length <= CRON_DISCORD_WEBHOOK_MAX_CONTENT_LENGTH) {
+    return text;
+  }
+  return `${text.slice(0, CRON_DISCORD_WEBHOOK_MAX_CONTENT_LENGTH - 1).trimEnd()}…`;
+}
+
+function isNoReplySummary(value: string): boolean {
+  return value.trim().toUpperCase() === "NO_REPLY";
+}
+
+function parseCronResultWebhookJobMatchers(value: string | undefined): Set<string> {
+  if (!value) {
+    return new Set();
+  }
+  return new Set(
+    value
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0),
+  );
+}
+
+function shouldMirrorCronResultWebhook(params: {
+  jobId: string;
+  jobName: string;
+  matcherSet: Set<string>;
+}): boolean {
+  if (params.matcherSet.size === 0) {
+    return true;
+  }
+  return params.matcherSet.has(params.jobId) || params.matcherSet.has(params.jobName);
 }
 
 async function postCronWebhook(params: {
@@ -227,6 +263,24 @@ export function buildGatewayCronService(params: {
     });
   const sessionStorePath = resolveSessionStorePath(defaultAgentId);
   const warnedLegacyWebhookJobs = new Set<string>();
+  const rawCronResultWebhookUrl = trimToOptionalString(
+    process.env.OPENCLAW_CRON_RESULT_WEBHOOK_URL,
+  );
+  const cronResultWebhookUrl = rawCronResultWebhookUrl
+    ? normalizeHttpWebhookUrl(rawCronResultWebhookUrl)
+    : undefined;
+  const cronResultWebhookJobs = parseCronResultWebhookJobMatchers(
+    trimToOptionalString(process.env.OPENCLAW_CRON_RESULT_WEBHOOK_JOBS),
+  );
+
+  if (rawCronResultWebhookUrl && !cronResultWebhookUrl) {
+    cronLogger.warn(
+      {
+        webhookUrl: redactWebhookUrl(rawCronResultWebhookUrl),
+      },
+      "cron: OPENCLAW_CRON_RESULT_WEBHOOK_URL must be a valid http(s) URL; secondary result webhook fan-out disabled",
+    );
+  }
 
   const cron = new CronService({
     storePath,
@@ -401,6 +455,35 @@ export function buildGatewayCronService(params: {
               logContext: { jobId: evt.jobId },
               blockedLog: "cron: webhook delivery blocked by SSRF guard",
               failedLog: "cron: webhook delivery failed",
+              logger: cronLogger,
+            });
+          })();
+        }
+
+        if (
+          job &&
+          cronResultWebhookUrl &&
+          evt.status === "ok" &&
+          typeof evt.summary === "string" &&
+          evt.summary.trim().length > 0 &&
+          !isNoReplySummary(evt.summary) &&
+          shouldMirrorCronResultWebhook({
+            jobId: job.id,
+            jobName: job.name,
+            matcherSet: cronResultWebhookJobs,
+          })
+        ) {
+          void (async () => {
+            await postCronWebhook({
+              webhookUrl: cronResultWebhookUrl,
+              payload: {
+                content: truncateDiscordWebhookContent(evt.summary),
+                username: "OpenClaw Cron",
+                allowed_mentions: { parse: [] as string[] },
+              },
+              logContext: { jobId: evt.jobId, target: "secondary-result-webhook" },
+              blockedLog: "cron: secondary result webhook blocked by SSRF guard",
+              failedLog: "cron: secondary result webhook failed",
               logger: cronLogger,
             });
           })();

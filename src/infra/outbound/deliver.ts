@@ -37,6 +37,7 @@ import type { sendMessageTelegram } from "../../telegram/send.js";
 import type { sendMessageWhatsApp } from "../../web/outbound.js";
 import { throwIfAborted } from "./abort.js";
 import { ackDelivery, enqueueDelivery, failDelivery } from "./delivery-queue.js";
+import { recordOutboundHistory } from "./history-log.js";
 import type { OutboundIdentity } from "./identity.js";
 import type { NormalizedOutboundPayload } from "./payloads.js";
 import { normalizeReplyPayloadsForDelivery } from "./payloads.js";
@@ -670,6 +671,27 @@ async function deliverOutboundPayloadsCore(
       },
     );
   }
+  const recordHistory = async (entry: {
+    success: boolean;
+    payload: NormalizedOutboundPayload;
+    messageId?: string;
+    error?: string;
+  }) => {
+    await recordOutboundHistory({
+      channel,
+      accountId,
+      to,
+      text: entry.payload.text,
+      mediaUrls: entry.payload.mediaUrls,
+      success: entry.success,
+      messageId: entry.messageId,
+      error: entry.error,
+      sessionKey: sessionKeyForInternalHooks,
+      agentId: params.session?.agentId ?? params.mirror?.agentId,
+      isGroup: mirrorIsGroup,
+      groupId: mirrorGroupId,
+    });
+  };
   for (const payload of normalizedPayloads) {
     let payloadSummary = buildPayloadSummary(payload);
     try {
@@ -699,6 +721,11 @@ async function deliverOutboundPayloadsCore(
       if (handler.sendPayload && effectivePayload.channelData) {
         const delivery = await handler.sendPayload(effectivePayload, sendOverrides);
         results.push(delivery);
+        await recordHistory({
+          success: true,
+          payload: payloadSummary,
+          messageId: delivery.messageId,
+        });
         emitMessageSent({
           success: true,
           content: payloadSummary.text,
@@ -714,6 +741,11 @@ async function deliverOutboundPayloadsCore(
           await sendTextChunks(payloadSummary.text, sendOverrides);
         }
         const messageId = results.at(-1)?.messageId;
+        await recordHistory({
+          success: results.length > beforeCount,
+          payload: payloadSummary,
+          messageId,
+        });
         emitMessageSent({
           success: results.length > beforeCount,
           content: payloadSummary.text,
@@ -738,16 +770,27 @@ async function deliverOutboundPayloadsCore(
           lastMessageId = delivery.messageId;
         }
       }
+      await recordHistory({
+        success: true,
+        payload: payloadSummary,
+        messageId: lastMessageId,
+      });
       emitMessageSent({
         success: true,
         content: payloadSummary.text,
         messageId: lastMessageId,
       });
     } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      await recordHistory({
+        success: false,
+        payload: payloadSummary,
+        error,
+      });
       emitMessageSent({
         success: false,
         content: payloadSummary.text,
-        error: err instanceof Error ? err.message : String(err),
+        error,
       });
       if (!params.bestEffort) {
         throw err;

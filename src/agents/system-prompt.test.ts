@@ -225,16 +225,44 @@ describe("buildAgentSystemPrompt", () => {
     );
   });
 
+  it("prefers browser over web_fetch for X/Twitter URLs when both tools are available", () => {
+    const prompt = buildAgentSystemPrompt({
+      workspaceDir: "/tmp/openclaw",
+      toolNames: ["browser", "web_fetch"],
+    });
+
+    expect(prompt).toContain(
+      "For X/Twitter URLs (x.com, twitter.com), use browser instead of web_fetch.",
+    );
+    expect(prompt).toContain('Prefer browser profile="chrome" for X/Twitter');
+    expect(prompt).toContain('fall back to profile="openclaw"');
+    expect(prompt).toContain(
+      "On X/Twitter, login prompts and sidebars can appear even when the post is readable; do not assume 404/deleted unless the page title or visible post area explicitly says so.",
+    );
+  });
+
   it("lists available tools when provided", () => {
     const prompt = buildAgentSystemPrompt({
       workspaceDir: "/tmp/openclaw",
-      toolNames: ["exec", "sessions_list", "sessions_history", "sessions_send"],
+      toolNames: ["exec", "outbound_history", "sessions_list", "sessions_history", "sessions_send"],
     });
 
     expect(prompt).toContain("Tool availability (filtered by policy):");
+    expect(prompt).toContain("outbound_history");
     expect(prompt).toContain("sessions_list");
     expect(prompt).toContain("sessions_history");
     expect(prompt).toContain("sessions_send");
+  });
+
+  it("guides the agent to use outbound_history for prior sent messages", () => {
+    const prompt = buildAgentSystemPrompt({
+      workspaceDir: "/tmp/openclaw",
+      toolNames: ["outbound_history"],
+    });
+
+    expect(prompt).toContain("## Outbound Recall");
+    expect(prompt).toContain("use outbound_history");
+    expect(prompt).toContain("from this morning");
   });
 
   it("documents ACP sessions_spawn agent targeting requirements", () => {

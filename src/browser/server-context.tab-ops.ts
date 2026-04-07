@@ -31,6 +31,26 @@ type ProfileTabOps = {
   openTab: (url: string) => Promise<BrowserTab>;
 };
 
+function buildMissingChromeRelayTabMessage(profileName: string): string {
+  return (
+    `tab not found (no attached Chrome tabs for profile "${profileName}"). ` +
+    'Click the OpenClaw Browser Relay toolbar icon on the tab you want to control (badge ON), or retry with profile="openclaw".'
+  );
+}
+
+function isChromeRelayOpenError(profile: ResolvedBrowserProfile, err: unknown): boolean {
+  if (profile.driver !== "extension") {
+    return false;
+  }
+  const message = String(err);
+  return (
+    message.includes("HTTP 404") ||
+    message.includes("target not found") ||
+    message.includes("session not found") ||
+    message.includes("CDP /json/version missing webSocketDebuggerUrl")
+  );
+}
+
 /**
  * Normalize a CDP WebSocket URL to use the correct base URL.
  */
@@ -159,7 +179,12 @@ export function createProfileTabOps({
       ...ssrfPolicyOpts,
     })
       .then((r) => r.targetId)
-      .catch(() => null);
+      .catch((err) => {
+        if (isChromeRelayOpenError(profile, err)) {
+          throw new Error(buildMissingChromeRelayTabMessage(profile.name), { cause: err });
+        }
+        return null;
+      });
 
     if (createdViaCdp) {
       const profileState = getProfileState();
@@ -192,7 +217,15 @@ export function createProfileTabOps({
       method: "PUT",
     }).catch(async (err) => {
       if (String(err).includes("HTTP 405")) {
-        return await fetchJson<CdpTarget>(endpoint, CDP_JSON_NEW_TIMEOUT_MS);
+        return await fetchJson<CdpTarget>(endpoint, CDP_JSON_NEW_TIMEOUT_MS).catch((retryErr) => {
+          if (isChromeRelayOpenError(profile, retryErr)) {
+            throw new Error(buildMissingChromeRelayTabMessage(profile.name), { cause: retryErr });
+          }
+          throw retryErr;
+        });
+      }
+      if (isChromeRelayOpenError(profile, err)) {
+        throw new Error(buildMissingChromeRelayTabMessage(profile.name), { cause: err });
       }
       throw err;
     });

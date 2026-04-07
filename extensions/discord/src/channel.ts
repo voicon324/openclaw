@@ -33,6 +33,16 @@ import {
 import { getDiscordRuntime } from "./runtime.js";
 
 const meta = getChatChannelMeta("discord");
+const STRUCTURED_ALERT_SECTION_BREAK_RE = /\n{2,}(?=(?:🛰️|🏷️|🚨|📊|🎯)\s)/g;
+
+export function normalizeDiscordOutboundText(text: string): string {
+  return String(text ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(STRUCTURED_ALERT_SECTION_BREAK_RE, "\n")
+    .trim();
+}
 
 const discordMessageActions: ChannelMessageActionAdapter = {
   listActions: (ctx) =>
@@ -304,7 +314,7 @@ export const discordPlugin: ChannelPlugin<ResolvedDiscordAccount> = {
     resolveTarget: ({ to }) => normalizeDiscordOutboundTarget(to),
     sendText: async ({ to, text, accountId, deps, replyToId, silent }) => {
       const send = deps?.sendDiscord ?? getDiscordRuntime().channel.discord.sendMessageDiscord;
-      const result = await send(to, text, {
+      const result = await send(to, normalizeDiscordOutboundText(text), {
         verbose: false,
         replyTo: replyToId ?? undefined,
         accountId: accountId ?? undefined,
@@ -323,7 +333,7 @@ export const discordPlugin: ChannelPlugin<ResolvedDiscordAccount> = {
       silent,
     }) => {
       const send = deps?.sendDiscord ?? getDiscordRuntime().channel.discord.sendMessageDiscord;
-      const result = await send(to, text, {
+      const result = await send(to, normalizeDiscordOutboundText(text), {
         verbose: false,
         mediaUrl,
         mediaLocalRoots,

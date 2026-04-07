@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import {
   channelsAddCommand,
   channelsCapabilitiesCommand,
+  channelsHistoryCommand,
   channelsListCommand,
   channelsLogsCommand,
   channelsRemoveCommand,
@@ -146,6 +147,23 @@ export function registerChannelsCli(program: Command) {
           },
           defaultRuntime,
         );
+      });
+    });
+
+  channels
+    .command("history")
+    .description("Show recent outbound message history")
+    .option("--channel <name>", `Channel (${formatCliChannelOptions(["all"])})`)
+    .option("--to <target>", "Exact recipient/chat target")
+    .option("--event <kind>", "Event filter (sent|failed|all)", "sent")
+    .option("--since <value>", "Since timestamp or today's local HH:MM")
+    .option("--morning", "Shortcut for today at 06:00 local time", false)
+    .option("--contains <text>", "Filter by text substring")
+    .option("--limit <n>", "Number of entries (default: 200)", "200")
+    .option("--json", "Output JSON", false)
+    .action(async (opts) => {
+      await runChannelsCommand(async () => {
+        await channelsHistoryCommand(opts, defaultRuntime);
       });
     });
 

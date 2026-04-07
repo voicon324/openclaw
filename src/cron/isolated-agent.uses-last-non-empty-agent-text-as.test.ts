@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadModelCatalog } from "../agents/model-catalog.js";
+import { buildEmbeddedRunPayloads } from "../agents/pi-embedded-runner/run/payloads.js";
 import { runEmbeddedPiAgent } from "../agents/pi-embedded.js";
 import type { CliDeps } from "../cli/deps.js";
 import { runCronIsolatedAgentTurn } from "./isolated-agent.js";
@@ -262,6 +263,37 @@ describe("runCronIsolatedAgentTurn", () => {
 
       expect(res.status).toBe("ok");
       expect(res.summary).toBe("last");
+    });
+  });
+
+  it("preserves NO_REPLY as an internal cron summary", async () => {
+    await withTempHome(async (home) => {
+      vi.mocked(runEmbeddedPiAgent).mockImplementation(
+        async (params: { sessionId: string; sessionKey?: string; trigger?: string }) => ({
+          payloads: buildEmbeddedRunPayloads({
+            assistantTexts: ["NO_REPLY"],
+            toolMetas: [],
+            lastAssistant: undefined,
+            sessionKey: params.sessionKey ?? params.sessionId,
+            inlineToolResultsAllowed: false,
+            verboseLevel: "off",
+            reasoningLevel: "off",
+            toolResultFormat: "plain",
+            preserveSilentReplyText: params.trigger === "cron",
+          }),
+          meta: {
+            durationMs: 5,
+            agentMeta: { sessionId: "s", provider: "p", model: "m" },
+          },
+        }),
+      );
+      const { res } = await runCronTurn(home, {
+        jobPayload: DEFAULT_AGENT_TURN_PAYLOAD,
+        mockTexts: null,
+      });
+
+      expect(res.status).toBe("ok");
+      expect(res.summary).toBe("NO_REPLY");
     });
   });
 

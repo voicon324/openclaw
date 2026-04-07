@@ -17,6 +17,15 @@ Use this skill to:
 - Obtain direct links to official articles from CafeF and FireAnt News.
 - Generate professional investment and sentiment reports.
 
+This skill is for news and sentiment analysis only.
+If the user asks for:
+
+- the latest TradingAgents report
+- the latest BUY / SELL / HOLD decision
+- why the agent chose a decision
+- backtest / model accuracy / refresh report
+  prefer the workspace TradingAgents reporting skill instead of this one.
+
 ## Trigger Phrases
 
 Trigger this skill immediately when the user asks any of:
@@ -26,6 +35,13 @@ Trigger this skill immediately when the user asks any of:
 - "get latest news and impact for [symbol]"
 - "viết báo cáo phân tích cho mã [symbol]"
 - "tin tức quan trọng về [symbol] là gì?"
+
+Do not use this skill as the primary path for:
+
+- "report mới nhất của [symbol]"
+- "quyết định mới nhất của [symbol]"
+- "backtest [symbol]"
+- "refresh report [symbol]"
 
 ## Integrated Tools (via MCP)
 

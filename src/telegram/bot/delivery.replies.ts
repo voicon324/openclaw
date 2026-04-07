@@ -5,6 +5,7 @@ import type { ReplyToMode } from "../../config/config.js";
 import type { MarkdownTableMode } from "../../config/types.base.js";
 import { danger, logVerbose } from "../../globals.js";
 import { formatErrorMessage } from "../../infra/errors.js";
+import { recordOutboundHistory } from "../../infra/outbound/history-log.js";
 import { buildOutboundMediaLoadOptions } from "../../media/load-options.js";
 import { isGifMedia, kindFromMime } from "../../media/mime.js";
 import { getGlobalHookRunner } from "../../plugins/hook-runner-global.js";
@@ -547,8 +548,16 @@ export async function deliverReplies(params: {
         });
       }
 
+      const deliveredThisReply = progress.deliveredCount > deliveredCountBeforeReply;
+      await recordOutboundHistory({
+        channel: "telegram",
+        accountId: params.accountId,
+        to: params.chatId,
+        text: contentForSentHook,
+        mediaUrls: mediaList,
+        success: deliveredThisReply,
+      });
       if (hasMessageSentHooks) {
-        const deliveredThisReply = progress.deliveredCount > deliveredCountBeforeReply;
         void hookRunner?.runMessageSent(
           {
             to: params.chatId,
@@ -563,13 +572,23 @@ export async function deliverReplies(params: {
         );
       }
     } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      await recordOutboundHistory({
+        channel: "telegram",
+        accountId: params.accountId,
+        to: params.chatId,
+        text: contentForSentHook,
+        mediaUrls: mediaList,
+        success: false,
+        error: errorMessage,
+      });
       if (hasMessageSentHooks) {
         void hookRunner?.runMessageSent(
           {
             to: params.chatId,
             content: contentForSentHook,
             success: false,
-            error: error instanceof Error ? error.message : String(error),
+            error: errorMessage,
           },
           {
             channelId: "telegram",

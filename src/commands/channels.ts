@@ -2,6 +2,8 @@ export type { ChannelsAddOptions } from "./channels/add.js";
 export { channelsAddCommand } from "./channels/add.js";
 export type { ChannelsCapabilitiesOptions } from "./channels/capabilities.js";
 export { channelsCapabilitiesCommand } from "./channels/capabilities.js";
+export type { ChannelsHistoryOptions } from "./channels/history.js";
+export { channelsHistoryCommand } from "./channels/history.js";
 export type { ChannelsListOptions } from "./channels/list.js";
 export { channelsListCommand } from "./channels/list.js";
 export type { ChannelsLogsOptions } from "./channels/logs.js";

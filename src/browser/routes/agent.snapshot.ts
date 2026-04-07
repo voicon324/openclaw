@@ -1,6 +1,6 @@
 import path from "node:path";
 import { ensureMediaDir, saveMediaBuffer } from "../../media/store.js";
-import { captureScreenshot, snapshotAria } from "../cdp.js";
+import { captureScreenshot, evaluateJavaScript, snapshotAria } from "../cdp.js";
 import {
   DEFAULT_AI_SNAPSHOT_EFFICIENT_DEPTH,
   DEFAULT_AI_SNAPSHOT_EFFICIENT_MAX_CHARS,
@@ -24,6 +24,82 @@ import {
 } from "./agent.shared.js";
 import type { BrowserResponse, BrowserRouteRegistrar } from "./types.js";
 import { jsonError, toBoolean, toNumber, toStringOrEmpty } from "./utils.js";
+
+type SnapshotMetadata = {
+  title?: string;
+  metaDescription?: string;
+};
+
+const SNAPSHOT_METADATA_FUNCTION = `() => {
+  const normalize = (value, maxChars) => {
+    if (typeof value !== "string") return "";
+    return value.replace(/\\s+/g, " ").trim().slice(0, maxChars);
+  };
+  const pickMeta = (...names) => {
+    for (const name of names) {
+      const el = document.querySelector('meta[name="' + name + '"], meta[property="' + name + '"]');
+      const content = el?.getAttribute?.("content");
+      const normalized = normalize(content, 500);
+      if (normalized) return normalized;
+    }
+    return "";
+  };
+  return {
+    title: normalize(document.title || "", 300),
+    metaDescription: pickMeta("description", "og:description", "twitter:description"),
+  };
+}`;
+
+const SNAPSHOT_METADATA_EXPRESSION = `(${SNAPSHOT_METADATA_FUNCTION})()`;
+
+function normalizeSnapshotMetadata(value: unknown): SnapshotMetadata {
+  if (!value || typeof value !== "object") {
+    return {};
+  }
+  const raw = value as { title?: unknown; metaDescription?: unknown };
+  const title = typeof raw.title === "string" ? raw.title.trim() : "";
+  const metaDescription = typeof raw.metaDescription === "string" ? raw.metaDescription.trim() : "";
+  return {
+    ...(title ? { title } : {}),
+    ...(metaDescription ? { metaDescription } : {}),
+  };
+}
+
+async function readSnapshotMetadata(params: {
+  cdpUrl: string;
+  targetId: string;
+  wsUrl?: string;
+}): Promise<SnapshotMetadata> {
+  if (params.wsUrl?.trim()) {
+    try {
+      const evaluated = await evaluateJavaScript({
+        wsUrl: params.wsUrl,
+        expression: SNAPSHOT_METADATA_EXPRESSION,
+        returnByValue: true,
+      });
+      return normalizeSnapshotMetadata(evaluated.result.value);
+    } catch {
+      // Fall through to Playwright evaluation below.
+    }
+  }
+
+  const pw = await getPwAiModule();
+  if (!pw) {
+    return {};
+  }
+
+  try {
+    const evaluated = await pw.evaluateViaPlaywright({
+      cdpUrl: params.cdpUrl,
+      targetId: params.targetId,
+      fn: SNAPSHOT_METADATA_FUNCTION,
+      timeoutMs: 3_000,
+    });
+    return normalizeSnapshotMetadata(evaluated);
+  } catch {
+    return {};
+  }
+}
 
 async function saveBrowserMediaResponse(params: {
   res: BrowserResponse;
@@ -295,6 +371,11 @@ export function registerBrowserAgentSnapshotRoutes(
                 }
                 throw err;
               });
+        const metadata = await readSnapshotMetadata({
+          cdpUrl: profileCtx.profile.cdpUrl,
+          targetId: tab.targetId,
+          wsUrl: tab.wsUrl ?? undefined,
+        });
         if (labels) {
           const labeled = await pw.screenshotWithLabelsViaPlaywright({
             cdpUrl: profileCtx.profile.cdpUrl,
@@ -319,6 +400,7 @@ export function registerBrowserAgentSnapshotRoutes(
             format,
             targetId: tab.targetId,
             url: tab.url,
+            ...metadata,
             labels: true,
             labelsCount: labeled.labels,
             labelsSkipped: labeled.skipped,
@@ -333,6 +415,7 @@ export function registerBrowserAgentSnapshotRoutes(
           format,
           targetId: tab.targetId,
           url: tab.url,
+          ...metadata,
           ...snap,
         });
       }
@@ -359,11 +442,17 @@ export function registerBrowserAgentSnapshotRoutes(
       if (!resolved) {
         return;
       }
+      const metadata = await readSnapshotMetadata({
+        cdpUrl: profileCtx.profile.cdpUrl,
+        targetId: tab.targetId,
+        wsUrl: tab.wsUrl ?? undefined,
+      });
       return res.json({
         ok: true,
         format,
         targetId: tab.targetId,
         url: tab.url,
+        ...metadata,
         ...resolved,
       });
     } catch (err) {

@@ -317,6 +317,100 @@ describe("browser tool url alias support", () => {
       "targetUrl required",
     );
   });
+
+  it("falls back to the managed browser when chrome has no attached relay tabs", async () => {
+    browserClientMocks.browserTabs.mockResolvedValueOnce([]);
+    browserClientMocks.browserOpenTab.mockResolvedValueOnce({
+      targetId: "t-managed",
+      url: "https://example.com",
+    });
+
+    const tool = createBrowserTool();
+    const result = await tool.execute?.("call-1", {
+      action: "open",
+      url: "https://example.com",
+      profile: "chrome",
+    });
+
+    expect(browserClientMocks.browserTabs).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({ profile: "chrome" }),
+    );
+    expect(browserActionsMocks.browserNavigate).not.toHaveBeenCalled();
+    expect(browserClientMocks.browserOpenTab).toHaveBeenCalledWith(
+      undefined,
+      "https://example.com",
+      expect.objectContaining({ profile: "openclaw" }),
+    );
+    expect(result?.details).toMatchObject({
+      targetId: "t-managed",
+      profile: "openclaw",
+      profileFallbackFrom: "chrome",
+      profileFallbackReason: "no attached Chrome tabs",
+    });
+  });
+
+  it("reuses an attached chrome relay tab for open requests", async () => {
+    browserClientMocks.browserTabs.mockResolvedValueOnce([
+      { targetId: "chrome-tab", title: "X", url: "https://x.com" },
+    ]);
+    browserActionsMocks.browserNavigate.mockResolvedValueOnce({
+      ok: true,
+      targetId: "chrome-tab",
+      url: "https://example.com",
+    });
+
+    const tool = createBrowserTool();
+    const result = await tool.execute?.("call-1", {
+      action: "open",
+      url: "https://example.com",
+      profile: "chrome",
+    });
+
+    expect(browserActionsMocks.browserNavigate).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({
+        url: "https://example.com",
+        profile: "chrome",
+      }),
+    );
+    expect(browserClientMocks.browserOpenTab).not.toHaveBeenCalled();
+    expect(result?.details).toMatchObject({
+      ok: true,
+      targetId: "chrome-tab",
+      profile: "chrome",
+      relayAttachedTab: true,
+    });
+  });
+
+  it("falls back to opening the managed browser when chrome navigate has no attached tab", async () => {
+    browserClientMocks.browserTabs.mockResolvedValueOnce([]);
+    browserClientMocks.browserOpenTab.mockResolvedValueOnce({
+      targetId: "t-managed",
+      url: "https://example.com",
+    });
+
+    const tool = createBrowserTool();
+    const result = await tool.execute?.("call-1", {
+      action: "navigate",
+      url: "https://example.com",
+      profile: "chrome",
+    });
+
+    expect(browserActionsMocks.browserNavigate).not.toHaveBeenCalled();
+    expect(browserClientMocks.browserOpenTab).toHaveBeenCalledWith(
+      undefined,
+      "https://example.com",
+      expect.objectContaining({ profile: "openclaw" }),
+    );
+    expect(result?.details).toMatchObject({
+      ok: true,
+      targetId: "t-managed",
+      url: "https://example.com",
+      profile: "openclaw",
+      profileFallbackFrom: "chrome",
+    });
+  });
 });
 
 describe("browser tool act compatibility", () => {
@@ -415,6 +509,41 @@ describe("browser tool snapshot labels", () => {
 
 describe("browser tool external content wrapping", () => {
   registerBrowserToolAfterEachReset();
+
+  it("prepends snapshot metadata for ai snapshots when available", async () => {
+    browserClientMocks.browserSnapshot.mockResolvedValueOnce({
+      ok: true,
+      format: "ai",
+      targetId: "t1",
+      url: "https://x.com/bankofcanada/status/2037272149166064111",
+      title: 'Bank of Canada on X: "Senior Deputy Governor Rogers gave an interview"',
+      metaDescription:
+        "Senior Deputy Governor Rogers gave an interview to Abiola Odutola of the Brandon Sun.",
+      snapshot: "heading Bài đăng",
+    });
+
+    const tool = createBrowserTool();
+    const result = await tool.execute?.("call-1", { action: "snapshot", snapshotFormat: "ai" });
+    const textBlock = result?.content?.[0];
+    const textValue =
+      textBlock && typeof textBlock === "object" && "text" in textBlock
+        ? (textBlock as { text?: unknown }).text
+        : undefined;
+    const text = typeof textValue === "string" ? textValue : "";
+
+    expect(text).toContain(
+      'Page title: Bank of Canada on X: "Senior Deputy Governor Rogers gave an interview"',
+    );
+    expect(text).toContain(
+      "Meta description: Senior Deputy Governor Rogers gave an interview to Abiola Odutola of the Brandon Sun.",
+    );
+    expect(text).toContain("heading Bài đăng");
+    expect(result?.details).toMatchObject({
+      title: 'Bank of Canada on X: "Senior Deputy Governor Rogers gave an interview"',
+      metaDescription:
+        "Senior Deputy Governor Rogers gave an interview to Abiola Odutola of the Brandon Sun.",
+    });
+  });
 
   it("wraps aria snapshots as external content", async () => {
     browserClientMocks.browserSnapshot.mockResolvedValueOnce({

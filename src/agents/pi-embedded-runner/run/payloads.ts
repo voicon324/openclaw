@@ -42,6 +42,7 @@ const RECOVERABLE_TOOL_ERROR_KEYWORDS = [
   "needs",
   "requires",
 ] as const;
+const INTERNAL_SILENT_REPLY_SENTINEL = "__OPENCLAW_INTERNAL_KEEP_SILENT__";
 
 function isRecoverableToolError(error: string | undefined): boolean {
   const errorLower = (error ?? "").toLowerCase();
@@ -102,6 +103,7 @@ export function buildEmbeddedRunPayloads(params: {
   suppressToolErrorWarnings?: boolean;
   inlineToolResultsAllowed: boolean;
   didSendViaMessagingTool?: boolean;
+  preserveSilentReplyText?: boolean;
 }): Array<{
   text?: string;
   mediaUrl?: string;
@@ -113,6 +115,9 @@ export function buildEmbeddedRunPayloads(params: {
   replyToTag?: boolean;
   replyToCurrent?: boolean;
 }> {
+  const replyDirectiveOptions = params.preserveSilentReplyText
+    ? { silentToken: INTERNAL_SILENT_REPLY_SENTINEL }
+    : undefined;
   const replyItems: Array<{
     text: string;
     media?: string[];
@@ -170,7 +175,7 @@ export function buildEmbeddedRunPayloads(params: {
         replyToId,
         replyToTag,
         replyToCurrent,
-      } = parseReplyDirectives(agg);
+      } = parseReplyDirectives(agg, replyDirectiveOptions);
       if (cleanedText) {
         replyItems.push({
           text: cleanedText,
@@ -260,7 +265,7 @@ export function buildEmbeddedRunPayloads(params: {
       replyToId,
       replyToTag,
       replyToCurrent,
-    } = parseReplyDirectives(text);
+    } = parseReplyDirectives(text, replyDirectiveOptions);
     if (!cleanedText && (!mediaUrls || mediaUrls.length === 0) && !audioAsVoice) {
       continue;
     }
@@ -332,7 +337,11 @@ export function buildEmbeddedRunPayloads(params: {
       if (!p.text && !p.mediaUrl && (!p.mediaUrls || p.mediaUrls.length === 0)) {
         return false;
       }
-      if (p.text && isSilentReplyText(p.text, SILENT_REPLY_TOKEN)) {
+      if (
+        p.text &&
+        isSilentReplyText(p.text, SILENT_REPLY_TOKEN) &&
+        !params.preserveSilentReplyText
+      ) {
         return false;
       }
       return true;

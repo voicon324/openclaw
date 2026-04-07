@@ -43,6 +43,14 @@ const DEFAULT_FIRECRAWL_BASE_URL = "https://api.firecrawl.dev";
 const DEFAULT_FIRECRAWL_MAX_AGE_MS = 172_800_000;
 const DEFAULT_FETCH_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7_2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+const BROWSER_PREFERRED_SOCIAL_HOSTS = new Set([
+  "x.com",
+  "www.x.com",
+  "mobile.x.com",
+  "twitter.com",
+  "www.twitter.com",
+  "mobile.twitter.com",
+]);
 
 const FETCH_CACHE = new Map<string, CacheEntry<Record<string, unknown>>>();
 
@@ -236,6 +244,26 @@ function redactUrlForDebugLog(rawUrl: string): string {
   } catch {
     return "[invalid-url]";
   }
+}
+
+function prefersBrowserForUrl(rawUrl: string): boolean {
+  try {
+    const hostname = new URL(rawUrl).hostname.trim().toLowerCase();
+    return (
+      BROWSER_PREFERRED_SOCIAL_HOSTS.has(hostname) ||
+      hostname.endsWith(".x.com") ||
+      hostname.endsWith(".twitter.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function buildBrowserPreferredUrlMessage(): string {
+  return [
+    "web_fetch is not reliable for X/Twitter URLs because the site blocks lightweight fetch/extraction.",
+    'Use browser instead when available: open or navigate to the URL, then snapshot the page. Prefer profile="chrome" so Browser Relay can reuse an attached, logged-in Chrome tab.',
+  ].join(" ");
 }
 
 const WEB_FETCH_WRAPPER_WITH_WARNING_OVERHEAD = wrapWebContent("", "web_fetch").length;
@@ -741,6 +769,9 @@ export function createWebFetchTool(options?: {
     execute: async (_toolCallId, args) => {
       const params = args as Record<string, unknown>;
       const url = readStringParam(params, "url", { required: true });
+      if (prefersBrowserForUrl(url)) {
+        throw new Error(buildBrowserPreferredUrlMessage());
+      }
       const extractMode = readStringParam(params, "extractMode") === "text" ? "text" : "markdown";
       const maxChars = readNumberParam(params, "maxChars", { integer: true });
       const maxCharsCap = resolveFetchMaxCharsCap(fetch);

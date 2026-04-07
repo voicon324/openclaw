@@ -287,6 +287,24 @@ describe("web_fetch extraction fallbacks", () => {
     expect(requestInit?.dispatcher).not.toBeInstanceOf(EnvHttpProxyAgent);
   });
 
+  it("rejects X/Twitter URLs and points the agent to browser", async () => {
+    const mockFetch = installMockFetch(
+      (input: RequestInfo | URL) =>
+        Promise.resolve(textResponse("tweet body", requestUrl(input))) as Promise<Response>,
+    );
+    const tool = createFetchTool({ firecrawl: { enabled: false } });
+
+    const message = await captureToolErrorMessage({
+      tool,
+      url: "https://x.com/openclaw/status/2037272149166064111",
+    });
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(message).toContain("web_fetch is not reliable for X/Twitter URLs");
+    expect(message).toContain('profile="chrome"');
+    expect(message).toContain("snapshot the page");
+  });
+
   // NOTE: Test for wrapping url/finalUrl/warning fields requires DNS mocking.
   // The sanitization of these fields is verified by external-content.test.ts tests.
 

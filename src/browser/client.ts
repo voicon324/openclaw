@@ -63,6 +63,8 @@ export type SnapshotResult =
       format: "aria";
       targetId: string;
       url: string;
+      title?: string;
+      metaDescription?: string;
       nodes: SnapshotAriaNode[];
     }
   | {
@@ -70,6 +72,8 @@ export type SnapshotResult =
       format: "ai";
       targetId: string;
       url: string;
+      title?: string;
+      metaDescription?: string;
       snapshot: string;
       truncated?: boolean;
       refs?: Record<string, { role: string; name?: string; nth?: number }>;

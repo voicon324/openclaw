@@ -131,6 +131,14 @@ async function setupCronTestRun(params: {
   return { prevSkipCron, dir };
 }
 
+function setEnvValue(name: string, value: string | undefined) {
+  if (value === undefined) {
+    delete process.env[name];
+    return;
+  }
+  process.env[name] = value;
+}
+
 function expectCronJobIdFromResponse(response: { ok?: unknown; payload?: unknown }) {
   expect(response.ok).toBe(true);
   const value = (response.payload as { id?: unknown } | null)?.id;
@@ -781,6 +789,110 @@ describe("gateway server cron", () => {
       expect(notifyArgs.init?.headers?.Authorization).toBeUndefined();
       expect(notifyArgs.init?.headers?.["Content-Type"]).toBe("application/json");
     } finally {
+      await cleanupCronTestRun({ ws, server, prevSkipCron });
+    }
+  }, 45_000);
+
+  test("mirrors allowlisted cron summaries to a secondary Discord webhook", async () => {
+    const prevResultWebhookUrl = process.env.OPENCLAW_CRON_RESULT_WEBHOOK_URL;
+    const prevResultWebhookJobs = process.env.OPENCLAW_CRON_RESULT_WEBHOOK_JOBS;
+    const { prevSkipCron } = await setupCronTestRun({
+      tempPrefix: "openclaw-gw-cron-secondary-result-webhook-",
+      cronEnabled: false,
+    });
+
+    setEnvValue(
+      "OPENCLAW_CRON_RESULT_WEBHOOK_URL",
+      "https://discord.com/api/webhooks/1234567890/secondary-result-token",
+    );
+    setEnvValue("OPENCLAW_CRON_RESULT_WEBHOOK_JOBS", "CafeF Intraday Alert");
+    fetchWithSsrFGuardMock.mockClear();
+
+    const { server, ws } = await startServerWithClient();
+    await connectOk(ws);
+
+    try {
+      cronIsolatedRun.mockResolvedValueOnce({
+        status: "ok",
+        summary: "CafeF intraday alert summary",
+      });
+      const matchedRes = await rpcReq(ws, "cron.add", {
+        name: "CafeF Intraday Alert",
+        enabled: true,
+        schedule: { kind: "every", everyMs: 60_000 },
+        sessionTarget: "isolated",
+        wakeMode: "now",
+        payload: { kind: "agentTurn", message: "test" },
+        delivery: { mode: "announce", channel: "discord", to: "channel:1490559492910223553" },
+      });
+      const matchedJobId = expectCronJobIdFromResponse(matchedRes);
+
+      const matchedRunRes = await rpcReq(
+        ws,
+        "cron.run",
+        { id: matchedJobId, mode: "force" },
+        20_000,
+      );
+      expect(matchedRunRes.ok).toBe(true);
+
+      await waitForCondition(
+        () => fetchWithSsrFGuardMock.mock.calls.length === 1,
+        CRON_WAIT_TIMEOUT_MS,
+      );
+      const matchedCall = getWebhookCall(0);
+      expect(matchedCall.url).toBe(
+        "https://discord.com/api/webhooks/1234567890/secondary-result-token",
+      );
+      expect(matchedCall.body.content).toBe("CafeF intraday alert summary");
+      expect(matchedCall.body.username).toBe("OpenClaw Cron");
+      expect(matchedCall.body.allowed_mentions).toEqual({ parse: [] });
+
+      fetchWithSsrFGuardMock.mockClear();
+      cronIsolatedRun.mockResolvedValueOnce({
+        status: "ok",
+        summary: "Should stay on primary delivery only",
+      });
+      const unmatchedRes = await rpcReq(ws, "cron.add", {
+        name: "VN Market Close Recap",
+        enabled: true,
+        schedule: { kind: "every", everyMs: 60_000 },
+        sessionTarget: "isolated",
+        wakeMode: "now",
+        payload: { kind: "agentTurn", message: "test" },
+        delivery: { mode: "announce", channel: "discord", to: "channel:1490649365839347754" },
+      });
+      const unmatchedJobId = expectCronJobIdFromResponse(unmatchedRes);
+
+      const unmatchedRunRes = await rpcReq(
+        ws,
+        "cron.run",
+        { id: unmatchedJobId, mode: "force" },
+        20_000,
+      );
+      expect(unmatchedRunRes.ok).toBe(true);
+
+      await yieldToEventLoop();
+      await yieldToEventLoop();
+      expect(fetchWithSsrFGuardMock).not.toHaveBeenCalled();
+
+      cronIsolatedRun.mockResolvedValueOnce({
+        status: "ok",
+        summary: "NO_REPLY",
+      });
+      const noReplyRunRes = await rpcReq(
+        ws,
+        "cron.run",
+        { id: matchedJobId, mode: "force" },
+        20_000,
+      );
+      expect(noReplyRunRes.ok).toBe(true);
+
+      await yieldToEventLoop();
+      await yieldToEventLoop();
+      expect(fetchWithSsrFGuardMock).not.toHaveBeenCalled();
+    } finally {
+      setEnvValue("OPENCLAW_CRON_RESULT_WEBHOOK_URL", prevResultWebhookUrl);
+      setEnvValue("OPENCLAW_CRON_RESULT_WEBHOOK_JOBS", prevResultWebhookJobs);
       await cleanupCronTestRun({ ws, server, prevSkipCron });
     }
   }, 45_000);

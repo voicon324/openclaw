@@ -62,6 +62,18 @@ function buildMemorySection(params: {
   return lines;
 }
 
+function buildOutboundRecallSection(params: { isMinimal: boolean; availableTools: Set<string> }) {
+  if (params.isMinimal || !params.availableTools.has("outbound_history")) {
+    return [];
+  }
+  return [
+    "## Outbound Recall",
+    'Before answering questions about what you already sent/notified/posted earlier, use outbound_history. For requests like "from this morning", prefer `morning=true`; for the current chat, let the tool use its current-channel/current-target defaults unless you need a wider search.',
+    "If the user asks for prior alerts/digests/trade ideas/news and the current chat mostly contains housekeeping or conversational replies, widen to the same agent's channel-wide outbound history instead of asking the user to forward messages.",
+    "",
+  ];
+}
+
 function buildUserIdentitySection(ownerLine: string | undefined, isMinimal: boolean) {
   if (!ownerLine || isMinimal) {
     return [];
@@ -247,7 +259,7 @@ export function buildAgentSystemPrompt(params: {
     exec: "Run shell commands (pty available for TTY-required CLIs)",
     process: "Manage background exec sessions",
     web_search: "Search the web (Brave API)",
-    web_fetch: "Fetch and extract readable content from a URL",
+    web_fetch: "Fetch and extract readable content from a URL (not for X/Twitter; use browser)",
     // Channel docking: add login tools here when a channel needs interactive linking.
     browser: "Control web browser",
     canvas: "Present/eval/snapshot the Canvas",
@@ -255,6 +267,8 @@ export function buildAgentSystemPrompt(params: {
     cron: "Manage cron jobs and wake events (use for reminders; when scheduling a reminder, write the systemEvent text as something that will read like a reminder when it fires, and mention that it is a reminder depending on the time gap between setting and firing; include recent context in reminder text if appropriate)",
     message: "Send messages and channel actions",
     gateway: "Restart, apply config, or run updates on the running OpenClaw process",
+    outbound_history:
+      'Inspect messages this bot previously sent; use for questions like "what did you post/notify earlier?"',
     agents_list: acpSpawnRuntimeEnabled
       ? 'List OpenClaw agent ids allowed for sessions_spawn when runtime="subagent" (not ACP harness ids)'
       : "List OpenClaw agent ids allowed for sessions_spawn",
@@ -288,6 +302,7 @@ export function buildAgentSystemPrompt(params: {
     "cron",
     "message",
     "gateway",
+    "outbound_history",
     "agents_list",
     "sessions_list",
     "sessions_history",
@@ -338,6 +353,8 @@ export function buildAgentSystemPrompt(params: {
   }
 
   const hasGateway = availableTools.has("gateway");
+  const hasBrowserTool = availableTools.has("browser");
+  const hasWebFetchTool = availableTools.has("web_fetch");
   const readToolName = resolveToolName("read");
   const execToolName = resolveToolName("exec");
   const processToolName = resolveToolName("process");
@@ -406,6 +423,10 @@ export function buildAgentSystemPrompt(params: {
     availableTools,
     citationsMode: params.memoryCitationsMode,
   });
+  const outboundRecallSection = buildOutboundRecallSection({
+    isMinimal,
+    availableTools,
+  });
   const docsSection = buildDocsSection({
     docsPath: params.docsPath,
     isMinimal,
@@ -438,6 +459,7 @@ export function buildAgentSystemPrompt(params: {
           "- canvas: present/eval/snapshot the Canvas",
           "- nodes: list/describe/notify/camera/screen on paired nodes",
           "- cron: manage cron jobs and wake events (use for reminders; when scheduling a reminder, write the systemEvent text as something that will read like a reminder when it fires, and mention that it is a reminder depending on the time gap between setting and firing; include recent context in reminder text if appropriate)",
+          "- outbound_history: inspect messages this bot previously sent",
           "- sessions_list: list sessions",
           "- sessions_history: fetch session history",
           "- sessions_send: send to another session",
@@ -463,6 +485,13 @@ export function buildAgentSystemPrompt(params: {
     "Keep narration brief and value-dense; avoid repeating obvious steps.",
     "Use plain human language for narration unless in a technical context.",
     "When a first-class tool exists for an action, use the tool directly instead of asking the user to run equivalent CLI or slash commands.",
+    ...(hasBrowserTool && hasWebFetchTool
+      ? [
+          "For X/Twitter URLs (x.com, twitter.com), use browser instead of web_fetch.",
+          'Prefer browser profile="chrome" for X/Twitter so Browser Relay can reuse an attached, logged-in Chrome tab; on profile="chrome", navigate an attached tab instead of opening a new one, and if no Chrome tab is attached, fall back to profile="openclaw".',
+          "On X/Twitter, login prompts and sidebars can appear even when the post is readable; do not assume 404/deleted unless the page title or visible post area explicitly says so.",
+        ]
+      : []),
     "",
     ...safetySection,
     "## OpenClaw CLI Quick Reference",
@@ -476,6 +505,7 @@ export function buildAgentSystemPrompt(params: {
     "",
     ...skillsSection,
     ...memorySection,
+    ...outboundRecallSection,
     // Skip self-update for subagent/none modes
     hasGateway && !isMinimal ? "## OpenClaw Self-Update" : "",
     hasGateway && !isMinimal

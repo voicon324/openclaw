@@ -1258,6 +1258,9 @@ export async function runEmbeddedPiAgent(
             suppressToolErrorWarnings: params.suppressToolErrorWarnings,
             inlineToolResultsAllowed: false,
             didSendViaMessagingTool: attempt.didSendViaMessagingTool,
+            // Cron uses NO_REPLY as an internal "no alert/no delivery" outcome,
+            // so preserve the token for run logs and cron summaries.
+            preserveSilentReplyText: params.trigger === "cron",
           });
 
           // Timeout aborts can leave the run without any assistant payloads.

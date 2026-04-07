@@ -48,7 +48,12 @@ function compactSkillPaths(skills: Skill[]): Skill[] {
   const prefix = home.endsWith(path.sep) ? home : home + path.sep;
   return skills.map((s) => ({
     ...s,
-    filePath: s.filePath.startsWith(prefix) ? "~/" + s.filePath.slice(prefix.length) : s.filePath,
+    // Keep hidden home paths absolute: models sometimes misread "~/.openclaw/..."
+    // as a workspace-relative ".openclaw/..." path, which breaks skill reads.
+    filePath:
+      s.filePath.startsWith(prefix) && !s.filePath.slice(prefix.length).startsWith(".")
+        ? "~/" + s.filePath.slice(prefix.length)
+        : s.filePath,
   }));
 }
 
@@ -494,9 +499,24 @@ function resolveWorkspaceSkillPromptState(
     opts?.skillFilter,
     opts?.eligibility,
   );
-  const promptEntries = eligible.filter(
-    (entry) => entry.invocation?.disableModelInvocation !== true,
-  );
+  const promptEntries = eligible
+    .filter((entry) => entry.invocation?.disableModelInvocation !== true)
+    .sort((left, right) => {
+      const priority = (source: string) =>
+        ({
+          "openclaw-workspace": 0,
+          "agents-skills-project": 1,
+          "agents-skills-personal": 2,
+          "openclaw-managed": 3,
+          "openclaw-bundled": 4,
+          "openclaw-extra": 5,
+        })[source] ?? 99;
+      const bySource = priority(left.skill.source) - priority(right.skill.source);
+      if (bySource !== 0) {
+        return bySource;
+      }
+      return left.skill.name.localeCompare(right.skill.name);
+    });
   const remoteNote = opts?.eligibility?.remote?.note?.trim();
   const resolvedSkills = promptEntries.map((entry) => entry.skill);
   const { skillsForPrompt, truncated } = applySkillsPromptLimits({

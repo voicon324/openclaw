@@ -245,4 +245,37 @@ describe("browser server-context tab selection state", () => {
     );
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("turns chrome relay open 404s into attached-tab guidance", async () => {
+    vi.spyOn(cdpModule, "createTargetViaCdp").mockRejectedValue(
+      new Error("CDP /json/version missing webSocketDebuggerUrl"),
+    );
+
+    const fetchMock = vi.fn(async (url: unknown) => {
+      const value = String(url);
+      if (value.includes("/json/new")) {
+        return {
+          ok: false,
+          status: 404,
+          json: async () => ({}),
+        } as unknown as Response;
+      }
+      throw new Error(`unexpected fetch: ${value}`);
+    });
+
+    global.fetch = withFetchPreconnect(fetchMock);
+    const state = makeState("openclaw");
+    state.resolved.profiles.chrome = {
+      cdpUrl: "http://127.0.0.1:18801",
+      cdpPort: 18801,
+      color: "#00AA00",
+      driver: "extension",
+    };
+    const ctx = createBrowserRouteContext({ getState: () => state });
+    const chrome = ctx.forProfile("chrome");
+
+    await expect(chrome.openTab("https://x.com/openclaw")).rejects.toThrow(
+      /no attached Chrome tabs/i,
+    );
+  });
 });

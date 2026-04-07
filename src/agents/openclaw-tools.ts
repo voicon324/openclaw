@@ -13,6 +13,7 @@ import { createGatewayTool } from "./tools/gateway-tool.js";
 import { createImageTool } from "./tools/image-tool.js";
 import { createMessageTool } from "./tools/message-tool.js";
 import { createNodesTool } from "./tools/nodes-tool.js";
+import { createOutboundHistoryTool } from "./tools/outbound-history-tool.js";
 import { createPdfTool } from "./tools/pdf-tool.js";
 import { createSessionStatusTool } from "./tools/session-status-tool.js";
 import { createSessionsHistoryTool } from "./tools/sessions-history-tool.js";
@@ -148,6 +149,11 @@ export function createOpenClawTools(options?: {
     createGatewayTool({
       agentSessionKey: options?.agentSessionKey,
       config: options?.config,
+    }),
+    createOutboundHistoryTool({
+      agentChannel: options?.agentChannel,
+      agentTo: options?.agentTo,
+      agentSessionKey: options?.agentSessionKey,
     }),
     createAgentsListTool({
       agentSessionKey: options?.agentSessionKey,

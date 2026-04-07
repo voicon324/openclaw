@@ -15,12 +15,14 @@ import {
   browserStart,
   browserStatus,
   browserStop,
+  browserTabs,
 } from "../../browser/client.js";
 import { resolveBrowserConfig } from "../../browser/config.js";
 import { DEFAULT_UPLOAD_DIR, resolveExistingPathsWithinRoot } from "../../browser/paths.js";
 import { applyBrowserProxyPaths, persistBrowserProxyFiles } from "../../browser/proxy-files.js";
 import { loadConfig } from "../../config/config.js";
 import {
+  type BrowserProxyRequest,
   executeActAction,
   executeConsoleAction,
   executeSnapshotAction,
@@ -111,6 +113,8 @@ type BrowserProxyResult = {
 };
 
 const DEFAULT_BROWSER_PROXY_TIMEOUT_MS = 20_000;
+const DEFAULT_MANAGED_BROWSER_PROFILE = "openclaw";
+const CHROME_RELAY_BROWSER_PROFILE = "chrome";
 
 type BrowserNodeTarget = {
   nodeId: string;
@@ -121,6 +125,145 @@ function isBrowserNode(node: NodeListNode) {
   const caps = Array.isArray(node.caps) ? node.caps : [];
   const commands = Array.isArray(node.commands) ? node.commands : [];
   return caps.includes("browser") || commands.includes("browser.proxy");
+}
+
+function isChromeRelayProfile(profile?: string): boolean {
+  return profile === CHROME_RELAY_BROWSER_PROFILE;
+}
+
+async function listBrowserTabs(params: {
+  baseUrl?: string;
+  profile?: string;
+  proxyRequest: BrowserProxyRequest | null;
+}): Promise<unknown[]> {
+  const { baseUrl, profile, proxyRequest } = params;
+  if (proxyRequest) {
+    const result = (await proxyRequest({
+      method: "GET",
+      path: "/tabs",
+      profile,
+    })) as { tabs?: unknown[] };
+    return result.tabs ?? [];
+  }
+  return await browserTabs(baseUrl, { profile });
+}
+
+async function openUrlWithChromeRelayFallback(params: {
+  baseUrl?: string;
+  targetUrl: string;
+  proxyRequest: BrowserProxyRequest | null;
+}): Promise<Record<string, unknown>> {
+  const chromeTabs = await listBrowserTabs({
+    baseUrl: params.baseUrl,
+    profile: CHROME_RELAY_BROWSER_PROFILE,
+    proxyRequest: params.proxyRequest,
+  }).catch(() => []);
+
+  if (chromeTabs.length > 0) {
+    const result = params.proxyRequest
+      ? ((await params.proxyRequest({
+          method: "POST",
+          path: "/navigate",
+          profile: CHROME_RELAY_BROWSER_PROFILE,
+          body: { url: params.targetUrl },
+        })) as Record<string, unknown>)
+      : ((await browserNavigate(params.baseUrl, {
+          url: params.targetUrl,
+          profile: CHROME_RELAY_BROWSER_PROFILE,
+        })) as Record<string, unknown>);
+    return {
+      ...result,
+      profile: CHROME_RELAY_BROWSER_PROFILE,
+      relayAttachedTab: true,
+    };
+  }
+
+  const fallback = params.proxyRequest
+    ? ((await params.proxyRequest({
+        method: "POST",
+        path: "/tabs/open",
+        profile: DEFAULT_MANAGED_BROWSER_PROFILE,
+        body: { url: params.targetUrl },
+      })) as Record<string, unknown>)
+    : ((await browserOpenTab(params.baseUrl, params.targetUrl, {
+        profile: DEFAULT_MANAGED_BROWSER_PROFILE,
+      })) as Record<string, unknown>);
+  return {
+    ...fallback,
+    profile: DEFAULT_MANAGED_BROWSER_PROFILE,
+    profileFallbackFrom: CHROME_RELAY_BROWSER_PROFILE,
+    profileFallbackReason: "no attached Chrome tabs",
+  };
+}
+
+async function navigateWithChromeRelayFallback(params: {
+  baseUrl?: string;
+  targetUrl: string;
+  targetId?: string;
+  profile?: string;
+  proxyRequest: BrowserProxyRequest | null;
+}): Promise<Record<string, unknown>> {
+  if (!isChromeRelayProfile(params.profile) || params.targetId) {
+    return params.proxyRequest
+      ? ((await params.proxyRequest({
+          method: "POST",
+          path: "/navigate",
+          profile: params.profile,
+          body: {
+            url: params.targetUrl,
+            targetId: params.targetId,
+          },
+        })) as Record<string, unknown>)
+      : ((await browserNavigate(params.baseUrl, {
+          url: params.targetUrl,
+          targetId: params.targetId,
+          profile: params.profile,
+        })) as Record<string, unknown>);
+  }
+
+  const chromeTabs = await listBrowserTabs({
+    baseUrl: params.baseUrl,
+    profile: CHROME_RELAY_BROWSER_PROFILE,
+    proxyRequest: params.proxyRequest,
+  }).catch(() => []);
+
+  if (chromeTabs.length > 0) {
+    const result = params.proxyRequest
+      ? ((await params.proxyRequest({
+          method: "POST",
+          path: "/navigate",
+          profile: CHROME_RELAY_BROWSER_PROFILE,
+          body: { url: params.targetUrl },
+        })) as Record<string, unknown>)
+      : ((await browserNavigate(params.baseUrl, {
+          url: params.targetUrl,
+          profile: CHROME_RELAY_BROWSER_PROFILE,
+        })) as Record<string, unknown>);
+    return {
+      ...result,
+      profile: CHROME_RELAY_BROWSER_PROFILE,
+      relayAttachedTab: true,
+    };
+  }
+
+  const fallback = params.proxyRequest
+    ? ((await params.proxyRequest({
+        method: "POST",
+        path: "/tabs/open",
+        profile: DEFAULT_MANAGED_BROWSER_PROFILE,
+        body: { url: params.targetUrl },
+      })) as Record<string, unknown>)
+    : ((await browserOpenTab(params.baseUrl, params.targetUrl, {
+        profile: DEFAULT_MANAGED_BROWSER_PROFILE,
+      })) as Record<string, unknown>);
+  return {
+    ok: true,
+    targetId: fallback.targetId,
+    url: fallback.url,
+    profile: DEFAULT_MANAGED_BROWSER_PROFILE,
+    profileFallbackFrom: CHROME_RELAY_BROWSER_PROFILE,
+    profileFallbackReason: "no attached Chrome tabs",
+  };
 }
 
 async function resolveBrowserNodeTarget(params: {
@@ -285,6 +428,8 @@ export function createBrowserTool(opts?: {
     description: [
       "Control the browser via OpenClaw's browser control server (status/start/stop/profiles/tabs/open/snapshot/screenshot/actions).",
       'Profiles: use profile="chrome" for Chrome extension relay takeover (your existing Chrome tabs). Use profile="openclaw" for the isolated openclaw-managed browser.',
+      'For X/Twitter content, prefer browser over web_fetch. Start with profile="chrome" so Browser Relay can reuse the user\'s logged-in Chrome session.',
+      'On profile="chrome", prefer tabs/navigate on an attached Relay tab instead of opening a brand-new tab. If no Chrome tab is attached, fall back to profile="openclaw".',
       'If the user mentions the Chrome extension / Browser Relay / toolbar button / “attach tab”, ALWAYS use profile="chrome" (do not ask which profile).',
       'When a node-hosted browser proxy is available, the tool may auto-route to it. Pin a node with node=<id|name> or target="node".',
       "Chrome extension relay needs an attached tab: user must click the OpenClaw Browser Relay toolbar icon on the tab (badge ON). If no tab is connected, ask them to attach it.",
@@ -409,6 +554,15 @@ export function createBrowserTool(opts?: {
           return await executeTabsAction({ baseUrl, profile, proxyRequest });
         case "open": {
           const targetUrl = readTargetUrlParam(params);
+          if (isChromeRelayProfile(profile)) {
+            return jsonResult(
+              await openUrlWithChromeRelayFallback({
+                baseUrl,
+                targetUrl,
+                proxyRequest,
+              }),
+            );
+          }
           if (proxyRequest) {
             const result = await proxyRequest({
               method: "POST",
@@ -503,23 +657,13 @@ export function createBrowserTool(opts?: {
         case "navigate": {
           const targetUrl = readTargetUrlParam(params);
           const targetId = readStringParam(params, "targetId");
-          if (proxyRequest) {
-            const result = await proxyRequest({
-              method: "POST",
-              path: "/navigate",
-              profile,
-              body: {
-                url: targetUrl,
-                targetId,
-              },
-            });
-            return jsonResult(result);
-          }
           return jsonResult(
-            await browserNavigate(baseUrl, {
-              url: targetUrl,
+            await navigateWithChromeRelayFallback({
+              baseUrl,
+              targetUrl,
               targetId,
               profile,
+              proxyRequest,
             }),
           );
         }

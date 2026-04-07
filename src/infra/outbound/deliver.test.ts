@@ -31,6 +31,9 @@ const queueMocks = vi.hoisted(() => ({
   ackDelivery: vi.fn(async () => {}),
   failDelivery: vi.fn(async () => {}),
 }));
+const historyMocks = vi.hoisted(() => ({
+  recordOutboundHistory: vi.fn(async () => {}),
+}));
 const logMocks = vi.hoisted(() => ({
   warn: vi.fn(),
 }));
@@ -55,6 +58,9 @@ vi.mock("./delivery-queue.js", () => ({
   enqueueDelivery: queueMocks.enqueueDelivery,
   ackDelivery: queueMocks.ackDelivery,
   failDelivery: queueMocks.failDelivery,
+}));
+vi.mock("./history-log.js", () => ({
+  recordOutboundHistory: historyMocks.recordOutboundHistory,
 }));
 vi.mock("../../logging/subsystem.js", () => ({
   createSubsystemLogger: () => {
@@ -202,6 +208,8 @@ describe("deliverOutboundPayloads", () => {
     queueMocks.ackDelivery.mockResolvedValue(undefined);
     queueMocks.failDelivery.mockClear();
     queueMocks.failDelivery.mockResolvedValue(undefined);
+    historyMocks.recordOutboundHistory.mockClear();
+    historyMocks.recordOutboundHistory.mockResolvedValue(undefined);
     logMocks.warn.mockClear();
   });
 
@@ -824,6 +832,16 @@ describe("deliverOutboundPayloads", () => {
       expect.objectContaining({ to: "+1555", content: "hello", success: true }),
       expect.objectContaining({ channelId: "whatsapp" }),
     );
+    expect(historyMocks.recordOutboundHistory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: "whatsapp",
+        to: "+1555",
+        text: "hello",
+        mediaUrls: [],
+        success: true,
+        messageId: "w1",
+      }),
+    );
   });
 
   it("emits message_sent success for sendPayload deliveries", async () => {
@@ -912,6 +930,16 @@ describe("deliverOutboundPayloads", () => {
         error: "downstream failed",
       }),
       expect.objectContaining({ channelId: "whatsapp" }),
+    );
+    expect(historyMocks.recordOutboundHistory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: "whatsapp",
+        to: "+1555",
+        text: "hi",
+        mediaUrls: [],
+        success: false,
+        error: "downstream failed",
+      }),
     );
   });
 });

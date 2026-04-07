@@ -9,6 +9,9 @@ const messageHookRunner = vi.hoisted(() => ({
   runMessageSending: vi.fn(),
   runMessageSent: vi.fn(),
 }));
+const historyMocks = vi.hoisted(() => ({
+  recordOutboundHistory: vi.fn(async () => {}),
+}));
 const baseDeliveryParams = {
   chatId: "123",
   token: "tok",
@@ -29,6 +32,10 @@ vi.mock("../../web/media.js", () => ({
 
 vi.mock("../../plugins/hook-runner-global.js", () => ({
   getGlobalHookRunner: () => messageHookRunner,
+}));
+
+vi.mock("../../infra/outbound/history-log.js", () => ({
+  recordOutboundHistory: historyMocks.recordOutboundHistory,
 }));
 
 vi.mock("grammy", () => ({
@@ -112,6 +119,8 @@ describe("deliverReplies", () => {
     messageHookRunner.hasHooks.mockReturnValue(false);
     messageHookRunner.runMessageSending.mockReset();
     messageHookRunner.runMessageSent.mockReset();
+    historyMocks.recordOutboundHistory.mockReset();
+    historyMocks.recordOutboundHistory.mockResolvedValue(undefined);
   });
 
   it("skips audioAsVoice-only payloads without logging an error", async () => {
@@ -195,6 +204,38 @@ describe("deliverReplies", () => {
         channelId: "telegram",
         accountId: "work",
         conversationId: "123",
+      }),
+    );
+    expect(historyMocks.recordOutboundHistory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: "telegram",
+        accountId: "work",
+        to: "123",
+        text: "hello",
+        mediaUrls: [],
+        success: true,
+      }),
+    );
+  });
+
+  it("records outbound history even when message_sent hooks are disabled", async () => {
+    const { runtime, sendMessage, bot } = createSendMessageHarness();
+
+    await deliverWith({
+      replies: [{ text: "hello" }],
+      runtime,
+      bot,
+    });
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(messageHookRunner.runMessageSent).not.toHaveBeenCalled();
+    expect(historyMocks.recordOutboundHistory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: "telegram",
+        to: "123",
+        text: "hello",
+        mediaUrls: [],
+        success: true,
       }),
     );
   });
