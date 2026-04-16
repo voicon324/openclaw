@@ -41,6 +41,7 @@ import {
 } from "../../config/sessions.js";
 import type { AgentDefaultsConfig } from "../../config/types.js";
 import { registerAgentRunContext } from "../../infra/agent-events.js";
+import { normalizeReplyPayloadsForDelivery } from "../../infra/outbound/payloads.js";
 import { logWarn } from "../../logger.js";
 import { normalizeAgentId } from "../../routing/session-key.js";
 import {
@@ -629,10 +630,13 @@ export async function runCronIsolatedAgentTurn(params: {
       : synthesizedText
         ? [{ text: synthesizedText }]
         : [];
-  const deliveryPayloadHasStructuredContent =
-    Boolean(deliveryPayload?.mediaUrl) ||
-    (deliveryPayload?.mediaUrls?.length ?? 0) > 0 ||
-    Object.keys(deliveryPayload?.channelData ?? {}).length > 0;
+  const normalizedDeliveryPayloads = normalizeReplyPayloadsForDelivery(deliveryPayloads);
+  const deliveryPayloadHasStructuredContent = normalizedDeliveryPayloads.some(
+    (payload) =>
+      Boolean(payload.mediaUrl) ||
+      (payload.mediaUrls?.length ?? 0) > 0 ||
+      Object.keys(payload.channelData ?? {}).length > 0,
+  );
   const deliveryBestEffort = resolveCronDeliveryBestEffort(params.job);
   const hasErrorPayload = payloads.some((payload) => payload?.isError === true);
   const runLevelError = runResult.meta?.error;

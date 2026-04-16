@@ -26,6 +26,12 @@ export type CronDelivery = {
   /** Explicit channel account id for multi-account setups (e.g. multiple Telegram bots). */
   accountId?: string;
   bestEffort?: boolean;
+  /** For Discord announce jobs, post media attachments into a thread created from the main message. */
+  mediaThread?: boolean;
+  /** Optional Discord media thread name. */
+  mediaThreadName?: string;
+  /** Optional Discord auto-archive duration in minutes. */
+  mediaThreadAutoArchiveMin?: number;
   /** Separate destination for failure notifications. */
   failureDestination?: CronFailureDestination;
 };

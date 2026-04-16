@@ -681,6 +681,7 @@ async function deliverOutboundPayloadsCore(
       channel,
       accountId,
       to,
+      threadId: params.threadId,
       text: entry.payload.text,
       mediaUrls: entry.payload.mediaUrls,
       success: entry.success,

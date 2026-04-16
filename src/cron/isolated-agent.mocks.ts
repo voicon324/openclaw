@@ -26,5 +26,13 @@ vi.mock("../agents/subagent-announce.js", () => ({
   runSubagentAnnounceFlow: vi.fn(),
 }));
 
+vi.mock("../discord/send.messages.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../discord/send.messages.js")>();
+  return {
+    ...actual,
+    createThreadDiscord: vi.fn(async () => ({ id: "thread-created" })),
+  };
+});
+
 export const makeIsolatedAgentJob = makeIsolatedAgentJobFixture;
 export const makeIsolatedAgentParams = makeIsolatedAgentParamsFixture;

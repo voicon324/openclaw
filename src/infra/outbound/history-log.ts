@@ -15,6 +15,7 @@ export type OutboundHistoryEntry = {
   text: string;
   mediaUrls: string[];
   accountId?: string;
+  threadId?: string | number | null;
   messageId?: string;
   error?: string;
   sessionKey?: string;
@@ -30,6 +31,7 @@ export type RecordOutboundHistoryParams = {
   success: boolean;
   mediaUrls?: string[];
   accountId?: string;
+  threadId?: string | number | null;
   messageId?: string;
   error?: string;
   sessionKey?: string;
@@ -88,6 +90,7 @@ export function buildOutboundHistoryEntry(
     text: params.text,
     mediaUrls: params.mediaUrls ?? [],
     accountId: params.accountId,
+    threadId: params.threadId,
     messageId: params.messageId,
     error: params.error,
     sessionKey: params.sessionKey,

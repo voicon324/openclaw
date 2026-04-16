@@ -164,6 +164,9 @@ const CronDeliverySharedProperties = {
   channel: Type.Optional(Type.Union([Type.Literal("last"), NonEmptyString])),
   accountId: Type.Optional(NonEmptyString),
   bestEffort: Type.Optional(Type.Boolean()),
+  mediaThread: Type.Optional(Type.Boolean()),
+  mediaThreadName: Type.Optional(NonEmptyString),
+  mediaThreadAutoArchiveMin: Type.Optional(Type.Integer({ minimum: 1 })),
   failureDestination: Type.Optional(CronFailureDestinationSchema),
 };
 

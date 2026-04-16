@@ -205,6 +205,30 @@ function coerceDelivery(delivery: UnknownRecord) {
   } else if ("accountId" in next && typeof next.accountId !== "string") {
     delete next.accountId;
   }
+  if ("mediaThread" in next && typeof delivery.mediaThread !== "boolean") {
+    delete next.mediaThread;
+  }
+  if (typeof delivery.mediaThreadName === "string") {
+    const trimmed = delivery.mediaThreadName.trim();
+    if (trimmed) {
+      next.mediaThreadName = trimmed;
+    } else {
+      delete next.mediaThreadName;
+    }
+  } else if ("mediaThreadName" in next && typeof next.mediaThreadName !== "string") {
+    delete next.mediaThreadName;
+  }
+  if ("mediaThreadAutoArchiveMin" in next) {
+    if (
+      typeof delivery.mediaThreadAutoArchiveMin === "number" &&
+      Number.isFinite(delivery.mediaThreadAutoArchiveMin) &&
+      delivery.mediaThreadAutoArchiveMin >= 1
+    ) {
+      next.mediaThreadAutoArchiveMin = Math.floor(delivery.mediaThreadAutoArchiveMin);
+    } else {
+      delete next.mediaThreadAutoArchiveMin;
+    }
+  }
   return next;
 }
 

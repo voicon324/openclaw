@@ -21,6 +21,8 @@ import { isRemoteEnvironment } from "../oauth-env.js";
 import { createVpsAwareOAuthHandlers } from "../oauth-flow.js";
 import { applyAuthProfileConfig } from "../onboard-auth.js";
 import { openUrl } from "../onboard-helpers.js";
+import { OPENAI_CODEX_DEFAULT_MODEL } from "../openai-codex-model-default.js";
+import { loginOpenAICodexOAuth } from "../openai-codex-oauth.js";
 import {
   applyDefaultModel,
   mergeConfigPatch,
@@ -272,6 +274,75 @@ function credentialMode(credential: AuthProfileCredential): "api_key" | "oauth" 
   return "oauth";
 }
 
+function buildOpenAICodexProviderAuthResult(creds: Record<string, unknown>): ProviderAuthResult {
+  const email =
+    typeof creds.email === "string" && creds.email.trim() ? creds.email.trim() : "default";
+  return {
+    profiles: [
+      {
+        profileId: `openai-codex:${email}`,
+        credential: {
+          type: "oauth",
+          provider: "openai-codex",
+          ...creds,
+        } as AuthProfileCredential,
+      },
+    ],
+    defaultModel: OPENAI_CODEX_DEFAULT_MODEL,
+  };
+}
+
+async function persistProviderAuthResult(params: {
+  result: ProviderAuthResult;
+  agentDir?: string;
+  opts: LoginOptions;
+  runtime: RuntimeEnv;
+  prompter: ReturnType<typeof createClackPrompter>;
+}) {
+  for (const profile of params.result.profiles) {
+    upsertAuthProfile({
+      profileId: profile.profileId,
+      credential: profile.credential,
+      agentDir: params.agentDir,
+    });
+  }
+
+  await updateConfig((cfg) => {
+    let next = cfg;
+    if (params.result.configPatch) {
+      next = mergeConfigPatch(next, params.result.configPatch);
+    }
+    for (const profile of params.result.profiles) {
+      next = applyAuthProfileConfig(next, {
+        profileId: profile.profileId,
+        provider: profile.credential.provider,
+        mode: credentialMode(profile.credential),
+      });
+    }
+    if (params.opts.setDefault && params.result.defaultModel) {
+      next = applyDefaultModel(next, params.result.defaultModel);
+    }
+    return next;
+  });
+
+  logConfigUpdated(params.runtime);
+  for (const profile of params.result.profiles) {
+    params.runtime.log(
+      `Auth profile: ${profile.profileId} (${profile.credential.provider}/${credentialMode(profile.credential)})`,
+    );
+  }
+  if (params.result.defaultModel) {
+    params.runtime.log(
+      params.opts.setDefault
+        ? `Default model set to ${params.result.defaultModel}`
+        : `Default model available: ${params.result.defaultModel} (use --set-default to apply)`,
+    );
+  }
+  if (params.result.notes && params.result.notes.length > 0) {
+    await params.prompter.note(params.result.notes.join("\n"), "Provider notes");
+  }
+}
+
 export async function modelsAuthLoginCommand(opts: LoginOptions, runtime: RuntimeEnv) {
   if (!process.stdin.isTTY) {
     throw new Error("models auth login requires an interactive TTY.");
@@ -282,6 +353,36 @@ export async function modelsAuthLoginCommand(opts: LoginOptions, runtime: Runtim
   const agentDir = resolveAgentDir(config, defaultAgentId);
   const workspaceDir =
     resolveAgentWorkspaceDir(config, defaultAgentId) ?? resolveDefaultAgentWorkspaceDir();
+  const prompter = createClackPrompter();
+  const requestedProviderId = normalizeProviderId(opts.provider ?? "");
+
+  if (requestedProviderId === "openai-codex") {
+    if (opts.method?.trim() && opts.method.trim().toLowerCase() !== "oauth") {
+      throw new Error('Unknown auth method. Use --method "oauth" for openai-codex.');
+    }
+
+    const creds = await loginOpenAICodexOAuth({
+      prompter,
+      runtime,
+      isRemote: isRemoteEnvironment(),
+      openUrl: async (url) => {
+        await openUrl(url);
+      },
+      localBrowserMessage: "Complete sign-in in browser…",
+    });
+    if (!creds) {
+      return;
+    }
+
+    await persistProviderAuthResult({
+      result: buildOpenAICodexProviderAuthResult(creds as Record<string, unknown>),
+      agentDir,
+      opts,
+      runtime,
+      prompter,
+    });
+    return;
+  }
 
   const providers = resolvePluginProviders({ config, workspaceDir });
   if (providers.length === 0) {
@@ -290,7 +391,6 @@ export async function modelsAuthLoginCommand(opts: LoginOptions, runtime: Runtim
     );
   }
 
-  const prompter = createClackPrompter();
   const requestedProvider = resolveRequestedLoginProviderOrThrow(providers, opts.provider);
   const selectedProvider =
     requestedProvider ??
@@ -344,46 +444,5 @@ export async function modelsAuthLoginCommand(opts: LoginOptions, runtime: Runtim
     },
   });
 
-  for (const profile of result.profiles) {
-    upsertAuthProfile({
-      profileId: profile.profileId,
-      credential: profile.credential,
-      agentDir,
-    });
-  }
-
-  await updateConfig((cfg) => {
-    let next = cfg;
-    if (result.configPatch) {
-      next = mergeConfigPatch(next, result.configPatch);
-    }
-    for (const profile of result.profiles) {
-      next = applyAuthProfileConfig(next, {
-        profileId: profile.profileId,
-        provider: profile.credential.provider,
-        mode: credentialMode(profile.credential),
-      });
-    }
-    if (opts.setDefault && result.defaultModel) {
-      next = applyDefaultModel(next, result.defaultModel);
-    }
-    return next;
-  });
-
-  logConfigUpdated(runtime);
-  for (const profile of result.profiles) {
-    runtime.log(
-      `Auth profile: ${profile.profileId} (${profile.credential.provider}/${credentialMode(profile.credential)})`,
-    );
-  }
-  if (result.defaultModel) {
-    runtime.log(
-      opts.setDefault
-        ? `Default model set to ${result.defaultModel}`
-        : `Default model available: ${result.defaultModel} (use --set-default to apply)`,
-    );
-  }
-  if (result.notes && result.notes.length > 0) {
-    await prompter.note(result.notes.join("\n"), "Provider notes");
-  }
+  await persistProviderAuthResult({ result, agentDir, opts, runtime, prompter });
 }

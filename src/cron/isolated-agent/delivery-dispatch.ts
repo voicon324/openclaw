@@ -5,11 +5,16 @@ import type { ReplyPayload } from "../../auto-reply/types.js";
 import { createOutboundSendDeps, type CliDeps } from "../../cli/outbound-send-deps.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import { resolveAgentMainSessionKey } from "../../config/sessions.js";
-import { deliverOutboundPayloads } from "../../infra/outbound/deliver.js";
+import { createThreadDiscord } from "../../discord/send.messages.js";
+import {
+  deliverOutboundPayloads,
+  type OutboundDeliveryResult,
+} from "../../infra/outbound/deliver.js";
 import { resolveAgentOutboundIdentity } from "../../infra/outbound/identity.js";
 import { resolveOutboundSessionRoute } from "../../infra/outbound/outbound-session.js";
+import { normalizeReplyPayloadsForDelivery } from "../../infra/outbound/payloads.js";
 import { buildOutboundSessionContext } from "../../infra/outbound/session-context.js";
-import { logWarn } from "../../logger.js";
+import { logInfo, logWarn } from "../../logger.js";
 import type { CronJob, CronRunTelemetry } from "../types.js";
 import type { DeliveryTargetResolution } from "./delivery-target.js";
 import { pickSummaryFromOutput } from "./helpers.js";
@@ -51,6 +56,102 @@ export function resolveCronDeliveryBestEffort(job: CronJob): boolean {
     return job.payload.bestEffortDeliver;
   }
   return false;
+}
+
+function resolveCronMediaThreadConfig(job: CronJob): {
+  name?: string;
+  autoArchiveMinutes?: number;
+} | null {
+  const delivery = job.delivery;
+  if (delivery?.mediaThread !== true) {
+    return null;
+  }
+  const name = delivery.mediaThreadName?.trim() || undefined;
+  const autoArchiveMinutes =
+    typeof delivery.mediaThreadAutoArchiveMin === "number" &&
+    Number.isFinite(delivery.mediaThreadAutoArchiveMin) &&
+    delivery.mediaThreadAutoArchiveMin >= 1
+      ? Math.floor(delivery.mediaThreadAutoArchiveMin)
+      : undefined;
+  return {
+    ...(name ? { name } : {}),
+    ...(autoArchiveMinutes ? { autoArchiveMinutes } : {}),
+  };
+}
+
+function compactDiscordThreadName(raw: string): string {
+  const normalized = raw.replace(/\s+/g, " ").trim();
+  return (normalized || "Cron media").slice(0, 100);
+}
+
+function deriveCronMediaThreadName(params: {
+  job: CronJob;
+  explicitName?: string;
+  mainText: string;
+}): string {
+  if (params.explicitName?.trim()) {
+    return compactDiscordThreadName(params.explicitName);
+  }
+  const jobName = typeof params.job.name === "string" ? params.job.name.trim() : "";
+  if (jobName) {
+    return compactDiscordThreadName(`${jobName} charts`);
+  }
+  const firstLine = params.mainText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean);
+  return compactDiscordThreadName(firstLine ? `${firstLine} charts` : "Cron media");
+}
+
+function splitDiscordMediaThreadPayloads(
+  payloads: ReplyPayload[],
+): { mainText: string; mediaUrls: string[] } | null {
+  const normalizedPayloads = normalizeReplyPayloadsForDelivery(payloads);
+  const textParts: string[] = [];
+  const mediaUrls: string[] = [];
+  const seenMediaUrls = new Set<string>();
+  for (const payload of normalizedPayloads) {
+    if (payload.channelData && Object.keys(payload.channelData).length > 0) {
+      return null;
+    }
+    const text = payload.text?.trim();
+    if (text) {
+      textParts.push(text);
+    }
+    const payloadMediaUrls =
+      payload.mediaUrls && payload.mediaUrls.length > 0
+        ? payload.mediaUrls
+        : payload.mediaUrl
+          ? [payload.mediaUrl]
+          : [];
+    for (const rawUrl of payloadMediaUrls) {
+      const url = rawUrl.trim();
+      if (!url || seenMediaUrls.has(url)) {
+        continue;
+      }
+      seenMediaUrls.add(url);
+      mediaUrls.push(url);
+    }
+  }
+  if (mediaUrls.length === 0) {
+    return null;
+  }
+  return {
+    mainText: textParts.join("\n\n").trim(),
+    mediaUrls,
+  };
+}
+
+function findDiscordMessageResult(
+  results: readonly OutboundDeliveryResult[],
+): OutboundDeliveryResult | undefined {
+  return results
+    .toReversed()
+    .find((result) => result.channel === "discord" && Boolean(result.messageId));
+}
+
+function buildDiscordChannelTarget(channelId: string): string {
+  return `channel:${channelId}`;
 }
 
 async function resolveCronAnnounceSessionKey(params: {
@@ -180,6 +281,67 @@ export async function dispatchCronDelivery(
         agentId: params.agentId,
         sessionKey: params.agentSessionKey,
       });
+      const mediaThreadConfig = resolveCronMediaThreadConfig(params.job);
+      const mediaThreadSplit =
+        mediaThreadConfig && delivery.channel === "discord"
+          ? splitDiscordMediaThreadPayloads(payloadsForDelivery)
+          : null;
+      if (mediaThreadConfig && mediaThreadSplit?.mainText) {
+        const mainResults = await deliverOutboundPayloads({
+          cfg: params.cfgWithAgentDefaults,
+          channel: delivery.channel,
+          to: delivery.to,
+          accountId: delivery.accountId,
+          threadId: undefined,
+          payloads: [{ text: mediaThreadSplit.mainText }],
+          session: deliverySession,
+          identity,
+          bestEffort: params.deliveryBestEffort,
+          deps: createOutboundSendDeps(params.deps),
+          abortSignal: params.abortSignal,
+        });
+        const mainMessage = findDiscordMessageResult(mainResults);
+        const parentChannelId = mainMessage?.channelId;
+        if (!mainMessage?.messageId || !parentChannelId) {
+          throw new Error("Discord media thread delivery could not resolve parent message");
+        }
+        const thread = await createThreadDiscord(
+          parentChannelId,
+          {
+            name: deriveCronMediaThreadName({
+              job: params.job,
+              explicitName: mediaThreadConfig.name,
+              mainText: mediaThreadSplit.mainText,
+            }),
+            messageId: mainMessage.messageId,
+            autoArchiveMinutes: mediaThreadConfig.autoArchiveMinutes,
+          },
+          { accountId: delivery.accountId },
+        );
+        const threadId = thread.id?.trim();
+        if (!threadId) {
+          throw new Error("Discord media thread delivery did not return a thread id");
+        }
+        const threadTarget = buildDiscordChannelTarget(threadId);
+        logInfo(
+          `cron: Discord media thread target ${threadTarget} for job ${params.job.id} (${mediaThreadSplit.mediaUrls.length} media)`,
+        );
+        const mediaResults = await deliverOutboundPayloads({
+          cfg: params.cfgWithAgentDefaults,
+          channel: delivery.channel,
+          to: threadTarget,
+          accountId: delivery.accountId,
+          threadId: undefined,
+          payloads: [{ text: "", mediaUrls: mediaThreadSplit.mediaUrls }],
+          session: deliverySession,
+          identity,
+          bestEffort: params.deliveryBestEffort,
+          deps: createOutboundSendDeps(params.deps),
+          abortSignal: params.abortSignal,
+        });
+        delivered = mainResults.length > 0 && mediaResults.length > 0;
+        return null;
+      }
       const deliveryResults = await deliverOutboundPayloads({
         cfg: params.cfgWithAgentDefaults,
         channel: delivery.channel,
