@@ -1489,10 +1489,11 @@ Set `cli.banner.taglineMode` in config:
 
 ### How do I enable web search and web fetch
 
-`web_fetch` works without an API key. `web_search` requires a Brave Search API
-key. **Recommended:** run `openclaw configure --section web` to store it in
-`tools.web.search.apiKey`. Environment alternative: set `BRAVE_API_KEY` for the
-Gateway process.
+`web_fetch` works without an API key. `web_search` uses your configured search
+provider. Brave requires a Brave Search API key; SearXNG is key-free but needs a
+base URL. **Recommended:** run `openclaw configure --section web` and choose a
+provider. Environment alternatives: set `BRAVE_API_KEY` for Brave, or
+`SEARXNG_BASE_URL` for SearXNG, in the Gateway process.
 
 ```json5
 {
@@ -1500,7 +1501,10 @@ Gateway process.
     web: {
       search: {
         enabled: true,
-        apiKey: "BRAVE_API_KEY_HERE",
+        provider: "searxng",
+        searxng: {
+          baseUrl: "http://localhost:8888",
+        },
         maxResults: 5,
       },
       fetch: {

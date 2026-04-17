@@ -18,6 +18,12 @@ const {
   resolveKimiModel,
   resolveKimiBaseUrl,
   extractKimiCitations,
+  resolveSearxngBaseUrl,
+  resolveSearxngCategories,
+  resolveSearxngLanguage,
+  buildSearxngSearchUrl,
+  parseSearxngResponseText,
+  validateSearxngBaseUrl,
 } = __testing;
 
 describe("web_search perplexity baseUrl defaults", () => {
@@ -320,5 +326,67 @@ describe("extractKimiCitations", () => {
         ],
       }).toSorted(),
     ).toEqual(["https://example.com/a", "https://example.com/b", "https://example.com/c"]);
+  });
+});
+
+describe("web_search searxng config and parsing", () => {
+  it("resolves baseUrl from config before env", () => {
+    withEnv({ SEARXNG_BASE_URL: "http://localhost:9999" }, () => {
+      expect(resolveSearxngBaseUrl({ baseUrl: "http://localhost:8888/" })).toBe(
+        "http://localhost:8888",
+      );
+    });
+  });
+
+  it("resolves categories and language from config", () => {
+    expect(resolveSearxngCategories({ categories: " general,news " })).toBe("general,news");
+    expect(resolveSearxngLanguage({ language: " en " })).toBe("en");
+  });
+
+  it("builds a SearXNG JSON search URL", () => {
+    const url = new URL(
+      buildSearxngSearchUrl({
+        baseUrl: "http://localhost:8888/searxng/",
+        query: "openclaw",
+        categories: "general,news",
+        language: "en",
+      }),
+    );
+
+    expect(url.origin).toBe("http://localhost:8888");
+    expect(url.pathname).toBe("/searxng/search");
+    expect(url.searchParams.get("q")).toBe("openclaw");
+    expect(url.searchParams.get("format")).toBe("json");
+    expect(url.searchParams.get("categories")).toBe("general,news");
+    expect(url.searchParams.get("language")).toBe("en");
+  });
+
+  it("parses valid SearXNG results and skips malformed entries", () => {
+    const results = parseSearxngResponseText(
+      JSON.stringify({
+        results: [
+          { title: "OpenClaw", url: "https://openclaw.ai", content: "docs" },
+          { title: "Missing URL" },
+          { title: "GitHub", url: "https://github.com/openclaw/openclaw" },
+        ],
+      }),
+      10,
+    );
+
+    expect(results).toEqual([
+      { title: "OpenClaw", url: "https://openclaw.ai", content: "docs" },
+      { title: "GitHub", url: "https://github.com/openclaw/openclaw" },
+    ]);
+  });
+
+  it("allows HTTP SearXNG base URLs only when they resolve private or loopback", async () => {
+    await expect(validateSearxngBaseUrl("http://localhost:8888")).resolves.toBeUndefined();
+    const publicLookup = (async () => [
+      { address: "93.184.216.34", family: 4 },
+    ]) as unknown as NonNullable<Parameters<typeof validateSearxngBaseUrl>[1]>;
+
+    await expect(validateSearxngBaseUrl("http://example.com", publicLookup)).rejects.toThrow(
+      /trusted private or loopback/,
+    );
   });
 });

@@ -35,6 +35,7 @@ Scope intent:
 - `tools.web.search.grok.apiKey`
 - `tools.web.search.kimi.apiKey`
 - `tools.web.search.perplexity.apiKey`
+- `tools.web.search.searxng.baseUrl`
 - `gateway.auth.password`
 - `gateway.remote.token`
 - `gateway.remote.password`
@@ -98,8 +99,8 @@ Notes:
 - Plan entries target `profiles.*.key` / `profiles.*.token` and write sibling refs (`keyRef` / `tokenRef`).
 - Auth-profile refs are included in runtime resolution and audit coverage.
 - For web search:
-  - In explicit provider mode (`tools.web.search.provider` set), only the selected provider key is active.
-  - In auto mode (`tools.web.search.provider` unset), `tools.web.search.apiKey` and provider-specific keys are active.
+  - In explicit provider mode (`tools.web.search.provider` set), only the selected provider key or base URL is active.
+  - In auto mode (`tools.web.search.provider` unset), `tools.web.search.apiKey`, provider-specific keys, and the SearXNG base URL are active.
 
 ## Unsupported credentials
 

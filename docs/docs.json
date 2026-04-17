@@ -993,6 +993,7 @@
                   "tools/apply-patch",
                   "brave-search",
                   "perplexity",
+                  "tools/searxng-search",
                   "tools/diffs",
                   "tools/pdf",
                   "tools/elevated",

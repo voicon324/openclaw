@@ -135,14 +135,24 @@ async function promptWebToolsConfig(
   nextConfig: OpenClawConfig,
   runtime: RuntimeEnv,
 ): Promise<OpenClawConfig> {
+  type WebSearchProvider = NonNullable<
+    NonNullable<NonNullable<OpenClawConfig["tools"]>["web"]>["search"]
+  >["provider"];
   const existingSearch = nextConfig.tools?.web?.search;
   const existingFetch = nextConfig.tools?.web?.fetch;
   const hasSearchKey = Boolean(existingSearch?.apiKey);
+  const existingProvider =
+    typeof existingSearch?.provider === "string" ? existingSearch.provider : undefined;
+  const existingSearxngBaseUrl =
+    typeof existingSearch?.searxng?.baseUrl === "string"
+      ? existingSearch.searxng.baseUrl
+      : undefined;
+  const hasSearxngBaseUrl = Boolean(existingSearxngBaseUrl);
 
   note(
     [
       "Web search lets your agent look things up online using the `web_search` tool.",
-      "It requires a Brave Search API key (you can store it in the config or set BRAVE_API_KEY in the Gateway environment).",
+      "It can use Brave Search with an API key, or a self-hosted SearXNG instance with no API key.",
       "Docs: https://docs.openclaw.ai/tools/web",
     ].join("\n"),
     "Web search",
@@ -150,8 +160,8 @@ async function promptWebToolsConfig(
 
   const enableSearch = guardCancel(
     await confirm({
-      message: "Enable web_search (Brave Search)?",
-      initialValue: existingSearch?.enabled ?? hasSearchKey,
+      message: "Enable web_search?",
+      initialValue: existingSearch?.enabled ?? (hasSearchKey || hasSearxngBaseUrl),
     }),
     runtime,
   );
@@ -162,27 +172,84 @@ async function promptWebToolsConfig(
   };
 
   if (enableSearch) {
-    const keyInput = guardCancel(
-      await text({
-        message: hasSearchKey
-          ? "Brave Search API key (leave blank to keep current or use BRAVE_API_KEY)"
-          : "Brave Search API key (paste it here; leave blank to use BRAVE_API_KEY)",
-        placeholder: hasSearchKey ? "Leave blank to keep current" : "BSA...",
-      }),
-      runtime,
-    );
-    const key = String(keyInput ?? "").trim();
-    if (key) {
-      nextSearch = { ...nextSearch, apiKey: key };
-    } else if (!hasSearchKey) {
-      note(
-        [
-          "No key stored yet, so web_search will stay unavailable.",
-          "Store a key here or set BRAVE_API_KEY in the Gateway environment.",
-          "Docs: https://docs.openclaw.ai/tools/web",
-        ].join("\n"),
-        "Web search",
+    const selectedProvider = (
+      existingProvider && existingProvider !== "brave" && existingProvider !== "searxng"
+        ? existingProvider
+        : guardCancel(
+            await select<"searxng" | "brave">({
+              message: "Choose web_search provider",
+              options: [
+                {
+                  value: "searxng",
+                  label: "SearXNG",
+                  hint: "Self-hosted, key-free",
+                },
+                {
+                  value: "brave",
+                  label: "Brave Search",
+                  hint: "Structured results with API key",
+                },
+              ],
+              initialValue: existingProvider === "searxng" ? "searxng" : "brave",
+            }),
+            runtime,
+          )
+    ) as WebSearchProvider;
+
+    nextSearch = { ...nextSearch, provider: selectedProvider };
+
+    if (selectedProvider === "searxng") {
+      const baseUrlInput = guardCancel(
+        await text({
+          message: hasSearxngBaseUrl
+            ? "SearXNG base URL (leave blank to keep current or use SEARXNG_BASE_URL)"
+            : "SearXNG base URL (leave blank to use SEARXNG_BASE_URL)",
+          placeholder: hasSearxngBaseUrl ? "Leave blank to keep current" : "http://localhost:8888",
+        }),
+        runtime,
       );
+      const baseUrl = String(baseUrlInput ?? "").trim();
+      if (baseUrl) {
+        nextSearch = {
+          ...nextSearch,
+          searxng: {
+            ...nextSearch.searxng,
+            baseUrl,
+          },
+        };
+      } else if (!hasSearxngBaseUrl) {
+        note(
+          [
+            "No SearXNG base URL stored yet, so web_search will need SEARXNG_BASE_URL in the Gateway environment.",
+            "For local Docker, use http://localhost:8888.",
+            "Docs: https://docs.openclaw.ai/tools/web",
+          ].join("\n"),
+          "Web search",
+        );
+      }
+    } else if (selectedProvider === "brave") {
+      const keyInput = guardCancel(
+        await text({
+          message: hasSearchKey
+            ? "Brave Search API key (leave blank to keep current or use BRAVE_API_KEY)"
+            : "Brave Search API key (paste it here; leave blank to use BRAVE_API_KEY)",
+          placeholder: hasSearchKey ? "Leave blank to keep current" : "BSA...",
+        }),
+        runtime,
+      );
+      const key = String(keyInput ?? "").trim();
+      if (key) {
+        nextSearch = { ...nextSearch, apiKey: key };
+      } else if (!hasSearchKey) {
+        note(
+          [
+            "No Brave key stored yet, so web_search will need BRAVE_API_KEY in the Gateway environment.",
+            "Store a key here, set BRAVE_API_KEY, or choose SearXNG.",
+            "Docs: https://docs.openclaw.ai/tools/web",
+          ].join("\n"),
+          "Web search",
+        );
+      }
     }
   }
 

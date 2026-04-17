@@ -50,6 +50,22 @@ describe("web search provider config", () => {
 
     expect(res.ok).toBe(true);
   });
+
+  it("accepts searxng provider and config", () => {
+    const res = validateConfigObject(
+      buildWebSearchProviderConfig({
+        enabled: true,
+        provider: "searxng",
+        providerConfig: {
+          baseUrl: "http://localhost:8888",
+          categories: "general,news",
+          language: "en",
+        },
+      }),
+    );
+
+    expect(res.ok).toBe(true);
+  });
 });
 
 describe("web search provider auto-detection", () => {
@@ -63,6 +79,7 @@ describe("web search provider auto-detection", () => {
     delete process.env.PERPLEXITY_API_KEY;
     delete process.env.OPENROUTER_API_KEY;
     delete process.env.XAI_API_KEY;
+    delete process.env.SEARXNG_BASE_URL;
     delete process.env.KIMI_API_KEY;
     delete process.env.MOONSHOT_API_KEY;
   });
@@ -101,6 +118,11 @@ describe("web search provider auto-detection", () => {
     expect(resolveSearchProvider({})).toBe("grok");
   });
 
+  it("auto-detects searxng when only SEARXNG_BASE_URL is set", () => {
+    process.env.SEARXNG_BASE_URL = "http://localhost:8888";
+    expect(resolveSearchProvider({})).toBe("searxng");
+  });
+
   it("auto-detects kimi when only KIMI_API_KEY is set", () => {
     process.env.KIMI_API_KEY = "test-kimi-key";
     expect(resolveSearchProvider({})).toBe("kimi");
@@ -115,6 +137,7 @@ describe("web search provider auto-detection", () => {
     process.env.BRAVE_API_KEY = "test-brave-key";
     process.env.GEMINI_API_KEY = "test-gemini-key";
     process.env.XAI_API_KEY = "test-xai-key";
+    process.env.SEARXNG_BASE_URL = "http://localhost:8888";
     expect(resolveSearchProvider({})).toBe("brave");
   });
 
